@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#13102e">
-<meta name="app-build" content="2026-11-12.9">
+<meta name="app-build" content="2026-12-18.1">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -19,7 +19,7 @@
   color-scheme: dark;
   --bg:#0c0a1f; --bg2:#13102e; --panel:#15122f; --line:#2b2759;
   --text:#ece9ff; --muted:#9b97c9; --stone:#1c1940; --stone-line:#3d3872;
-  --accent:#5ef0ff; --pink:#ff5fa2; --violet:#9b7bff; --warn:#ffc56b; --bad:#ff7a9a;
+  --spec:#ffc94a; --accent:#5ef0ff; --pink:#ff5fa2; --violet:#9b7bff; --warn:#ffc56b; --bad:#ff7a9a;
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -70,6 +70,10 @@ svg#map{position:absolute;left:0;top:0;width:2000px;height:2000px;display:block;
 .chip.open{color:var(--accent);border-color:#2f7a96}
 .chip.done{color:#07102a;background:var(--accent);border-color:var(--accent);font-weight:700}
 .chip.locked{color:var(--warn);border-color:#7a5a1d}
+.chip.early{color:#1a1203;background:var(--spec);border-color:var(--spec);font-weight:700}
+.spec{margin:12px 0 0;padding:10px 12px;border:1px solid #8a6a1c;background:#2a2108;border-radius:10px;color:#ffe08a;font-size:14px;line-height:1.45}
+.spec b{color:var(--spec)}
+.need.early .dot{background:var(--spec)}
 .info{margin:6px 0 0;padding-left:18px;color:#cfcaf5}
 .info li{margin:3px 0}
 .field{margin:12px 0}
@@ -141,6 +145,13 @@ svg#map{position:absolute;left:0;top:0;width:2000px;height:2000px;display:block;
 .node .ic{pointer-events:none}
 .node .halo{fill:none;stroke:var(--c);stroke-width:3;opacity:0;transform-box:fill-box;transform-origin:center}
 .node.open .halo{animation:pulse 1.8s ease-out infinite}
+.node.early .body{fill:color-mix(in srgb,var(--spec) 16%,#0c0a1f);stroke:var(--spec);stroke-width:3.5}
+.node.early .glow{stroke:var(--spec);opacity:.4}
+.node.early .halo{stroke:var(--spec);animation:pulse 1.5s ease-out infinite}
+.node .spring{fill:none;stroke:var(--spec);stroke-width:3;stroke-dasharray:5 7;pointer-events:none;transform-box:fill-box;transform-origin:center;animation:spin 9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#viewport.drag .spring{animation-play-state:paused}
+.node.early .lbl{fill:#ffe08a}
 @keyframes pulse{0%{opacity:.8;transform:scale(1)}100%{opacity:0;transform:scale(1.55)}}
 .node .lbl{font-size:12px;fill:var(--text);text-anchor:middle;pointer-events:none;paint-order:stroke;stroke:#0c0a1f;stroke-width:3.5px}
 .node.locked .lbl{fill:#7b77ae}
@@ -267,7 +278,7 @@ button,.btn,.opt,.need,.brrow{touch-action:manipulation;-webkit-tap-highlight-co
         <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ef0ff" stop-opacity="0"/><stop offset=".6" stop-color="#5ef0ff" stop-opacity=".55"/><stop offset="1" stop-color="#ff5fa2" stop-opacity=".9"/></linearGradient>
       </defs>
       <g id="world"><g id="gLabels"></g><g id="gEdges"></g><g id="gNodes"></g><g id="gChars"></g><g id="gFx"></g></g></svg></div>
-    <div id="legend"><span><b style="background:#3d3872"></b>gesperrt</span><span><b style="background:#5ef0ff"></b>jetzt dran</span><span><b style="background:#ff5fa2"></b>geschafft</span><span>Ziel = Mitte · Start = außen</span></div>
+    <div id="legend"><span><b style="background:#3d3872"></b>gesperrt</span><span><b style="background:#5ef0ff"></b>jetzt dran</span><span><b style="background:#ff5fa2"></b>geschafft</span><span><b style="background:#ffc94a"></b>⭐ Spezialfeld (schon bearbeitbar)</span><span>Ziel = Mitte · Start = außen</span></div>
     <button class="btn" id="whoChip" hidden aria-haspopup="true" aria-expanded="false"></button>
     <div id="whoPop" hidden role="list"></div>
     <div id="zoom"><button class="btn" id="zIn">+</button><button class="btn" id="zOut">−</button><button class="btn" id="zFit" title="Alles anzeigen">⤢</button></div>
@@ -485,7 +496,11 @@ try{ S = JSON.parse(localStorage.getItem(KEY)); }catch(e){ S=null; }
 if(!S || !S.nodes) S={v:1,updatedAt:0,nodes:{}};
 const nd = id => (S.nodes[id] ||= {done:false,v:{},notes:''});
 const isDone = id => !!(S.nodes[id] && S.nodes[id].done);
-const status = n => isDone(n.id)?'done':(n.deps.every(isDone)?'open':'locked');
+/* Spezialfeld: Schritt mit Querverbindungen. Sobald EINER seiner Vorgänger fertig ist, lässt er sich schon bearbeiten ('early').
+   Abschließen geht erst, wenn alle Vorgänger fertig sind. */
+const isBridge = n => n.id!=='Z' && (n.needs||[]).length>0 && n.deps.length>1;
+const status = n => isDone(n.id)?'done':(n.deps.every(isDone)?'open':(isBridge(n)&&n.deps.some(isDone)?'early':'locked'));
+const missingDeps = n => n.deps.filter(x=>!isDone(x));
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtDate = ts => new Date(ts).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'});
 
@@ -581,9 +596,10 @@ function toMarkdown(){
   L.push('');
   L.push('> Zum Weiterarbeiten in einer neuen Sitzung: diese Datei lesen. Maschinenlesbar liegt dieselbe Information in `'+FILE_JSON+'`; das Tool ist `landingpage-quest.html` (Ordner verbinden oder JSON laden). Kontext zum Projekt: `landingpage-finanzen-mindmap.md`.');
   L.push('');
-  const open=NODES.filter(n=>status(n)==='open');
+  const open=NODES.filter(n=>status(n)==='open'), early=NODES.filter(n=>status(n)==='early');
   L.push('## Jetzt dran (freigeschaltet)');
   if(open.length) open.forEach(n=>L.push(`- **${n.id}** ${n.t}`)); else L.push('- (nichts offen)');
+  if(early.length){ L.push('','## Spezialfelder (schon bearbeitbar, Abschluss wartet noch)'); early.forEach(n=>L.push(`- **${n.id}** ${n.t} – wartet noch auf: ${n.deps.filter(x=>!isDone(x)).join(', ')}`)); }
   if(S.pos&&BY[S.pos]) L.push('', `Zuletzt bearbeitet / Standort der Figuren: **${S.pos}** ${BY[S.pos].t}`);
   L.push('');
   const groups=[...BR.map(b=>({name:`${b.id} · ${b.name}`,nodes:chains[b.id]})),{name:'Ziel',nodes:[CENTER]}];
@@ -595,6 +611,7 @@ function toMarkdown(){
       let line=`- ${mark} **${n.id}** ${n.t}`;
       if(st==='done'&&d.doneAt) line+=` (erledigt ${fmtDate(d.doneAt)})`;
       if(st==='locked') line+=' – gesperrt, wartet auf: '+n.deps.filter(x=>!isDone(x)).join(', ');
+      if(st==='early') line+=' – ⭐ Spezialfeld, schon bearbeitbar, wartet noch auf: '+n.deps.filter(x=>!isDone(x)).join(', ');
       L.push(line);
       n.f.forEach(f=>{
         const v=(d.v||{})[f.k];
@@ -724,7 +741,8 @@ function renderMap(){
       el('circle',{class:'ring',r:n.r+14,'stroke-dasharray':`${C*done/total} ${C}`},g);
     }
     el('circle',{class:'glow',r:n.r+4},g);
-    if(st==='open') el('circle',{class:'halo',r:n.r+3},g);
+    if(st==='open'||st==='early') el('circle',{class:'halo',r:n.r+3},g);
+    if(st==='early') el('circle',{class:'spring',r:n.r+9},g);
     el('circle',{class:'body',r:n.r},g);
     const sz=n.id==='Z'?60:34;
     el('image',{class:'ic',href:emojiImg(n.ic,st==='locked'),x:-sz/2,y:-sz/2-(n.id==='Z'?2:0),width:sz,height:sz},g);
@@ -736,6 +754,9 @@ function renderMap(){
       const b=el('text',{class:'badge',x:n.r*.72,y:-n.r*.72,fill:'#5ef0ff',style:'font-size:13px;font-weight:700;fill:#5ef0ff'},g); b.textContent='✓';
     } else if(st==='locked'){
       el('image',{class:'badge',href:emojiImg('🔒'),x:n.r*.72-8,y:-n.r*.72-8,width:16,height:16},g);
+    } else if(st==='early'){
+      el('circle',{cx:n.r*.72,cy:-n.r*.72,r:12,fill:'#2a2108',stroke:'#ffc94a','stroke-width':2},g);
+      el('image',{class:'badge',href:emojiImg('⭐'),x:n.r*.72-9,y:-n.r*.72-9,width:18,height:18},g);
     }
     const lines = n.id==='Z'?['LANDINGPAGE','LIVE']:wrap(n.t);
     const lb=el('text',{class:'lbl',y:n.r+15,style:n.id==='Z'?'font-size:14px;font-weight:700':''},g);
@@ -806,6 +827,8 @@ window.addEventListener('resize',scheduleCam);
    ============================================================ */
 const panel=document.getElementById('panel');
 function openNodes(){ return NODES.filter(n=>status(n)==='open'); }
+function earlyNodes(){ return NODES.filter(n=>status(n)==='early'); }
+function suggestNodes(){ return [...openNodes(),...earlyNodes()]; }
 
 /* Auswahl nur per Klasse umschalten – die Karte wird dafür nicht neu aufgebaut */
 function markSel(){
@@ -847,15 +870,22 @@ function fieldHTML(n,f){
 function renderPanel(){
   if(!sel){ renderOverview(); return; }
   const n=BY[sel], st=status(n), d=nd(n.id), br=n.b?BRM[n.b]:null;
-  const stTxt={open:'jetzt dran',done:'geschafft',locked:'gesperrt'}[st];
+  const stTxt={open:'jetzt dran',done:'geschafft',locked:'gesperrt',early:'⭐ Spezialfeld'}[st];
   let h=`<button class="btn small x" id="pClose">✕</button>
    <div><span class="chip" style="color:${br?br.c:'#5ef0ff'}">${br?esc(br.ic+' '+br.name):'🎯 Ziel'}</span><span class="chip ${st}">${stTxt}</span><span class="chip">${n.id}</span></div>
    <h2 style="margin-top:10px">${n.ic} ${esc(n.t)}</h2>
    <p class="muted" style="margin:6px 0 0">${esc(n.d)}</p>
    <div class="muted byline" id="byline">${bylineText(n.id)}</div>`;
   if(st==='locked'){
-    h+=`<h3>Das fehlt noch</h3>`+n.deps.filter(x=>!isDone(x)).map(x=>`<div class="need" data-go="${x}"><span class="dot"></span><span><b>${x}</b> ${esc(BY[x].t)}</span></div>`).join('');
-    h+=`<p class="muted" style="margin-top:10px">🔒 Schließe zuerst diese Schritte ab, dann wird dieser freigeschaltet.</p>`;
+    h+=`<h3>Das fehlt noch</h3>`+missingDeps(n).map(x=>`<div class="need" data-go="${x}"><span class="dot"></span><span><b>${x}</b> ${esc(BY[x].t)}</span></div>`).join('');
+    h+=isBridge(n)
+      ?`<p class="muted" style="margin-top:10px">🔒 Schließe <b>einen</b> dieser Schritte ab, dann kannst du hier schon vorarbeiten (⭐ Spezialfeld). Abschließen geht, wenn alle fertig sind.</p>`
+      :`<p class="muted" style="margin-top:10px">🔒 Schließe zuerst diese Schritte ab, dann wird dieser freigeschaltet.</p>`;
+  }
+  if(st==='early'){
+    const dn=n.deps.filter(isDone);
+    h+=`<div class="spec"><b>⭐ Spezialfeld – schon bearbeitbar</b><br>Dieser Schritt hängt an mehreren Zweigen. Du kannst schon vorarbeiten und Ideen eintragen. Abschließen geht erst, wenn alle unten genannten Schritte fertig sind.${dn.length?`<br><span style="opacity:.85">Schon fertig: ${dn.map(x=>`<b>${x}</b>`).join(', ')}</span>`:''}</div>`
+      +`<h3>Das fehlt noch zum Abschließen</h3>`+missingDeps(n).map(x=>`<div class="need" data-go="${x}"><span class="dot"></span><span><b>${x}</b> ${esc(BY[x].t)}</span></div>`).join('');
   }
   if(n.info.length) h+=`<h3>Wissen aus der Planung</h3><ul class="info">${n.info.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`;
   if(st!=='locked'){
@@ -864,7 +894,9 @@ function renderPanel(){
     h+=`<div class="field"><label>Notizen (optional)</label><textarea data-notes placeholder="Alles, was du später noch wissen willst …">${esc(d.notes||'')}</textarea></div>`;
     h+=`<div class="actions">`+(st==='done'
       ?`<button class="btn" id="bReopen">↩ Wieder öffnen</button><span class="muted" style="align-self:center">erledigt ${d.doneAt?fmtDate(d.doneAt):''}</span>`
-      :`<button class="btn primary" id="bDone" ${reqOk(n)?'':'disabled'}>✓ Schritt abschließen</button><span class="muted" id="reqHint" style="align-self:center">${reqOk(n)?'':'Pflichtfelder (*) ausfüllen'}</span>`)+`</div>`;
+      :st==='early'
+        ?`<button class="btn" id="bWait" disabled>✓ Schritt abschließen</button><span class="muted" id="reqHint" style="align-self:center">Wartet noch auf: ${missingDeps(n).join(', ')}</span>`
+        :`<button class="btn primary" id="bDone" ${reqOk(n)?'':'disabled'}>✓ Schritt abschließen</button><span class="muted" id="reqHint" style="align-self:center">${reqOk(n)?'':'Pflichtfelder (*) ausfüllen'}</span>`)+`</div>`;
   } else {
     h+=`<p class="muted" style="margin-top:14px">Die Eingabefelder erscheinen, sobald der Schritt freigeschaltet ist.</p>`;
   }
@@ -916,13 +948,14 @@ function renderOverview(){
   } else if(saveState!=='ok'){
     h+=`<div class="banner"><b>💾 Ergebnisse dauerhaft sichern</b><br>${FS?'Verbinde einmal deinen Projektordner. Dann wird jede Eingabe automatisch als <code>'+FILE_JSON+'</code> und <code>'+FILE_MD+'</code> gespeichert – so kannst du in jeder neuen Sitzung nahtlos weitermachen.':'Dieser Browser kann keinen Ordner verbinden. Nutze oben ⬇ JSON / ⬇ MD zum Sichern (Chrome oder Edge empfohlen).'}<br>${FS?'<button class="btn primary" id="bConnect">'+(saveState==='perm'?'Ordner erneut freigeben':'Ordner verbinden')+'</button>':''}</div>`;
   }
-  h+=`<h2>🎯 Dein Weg zur Landingpage</h2><p class="muted" style="margin:6px 0 0">Das Ziel liegt in der Mitte. Starte außen bei den leuchtenden Blasen. Ein Schritt wird erst frei, wenn der davor abgeschlossen ist – Querverbindungen (gestrichelt) verbinden die Zweige.</p>`;
+  h+=`<h2>🎯 Dein Weg zur Landingpage</h2><p class="muted" style="margin:6px 0 0">Das Ziel liegt in der Mitte. Starte außen bei den leuchtenden Blasen. Ein Schritt wird erst frei, wenn der davor abgeschlossen ist – Querverbindungen (gestrichelt) verbinden die Zweige. Hängt ein Schritt an mehreren Zweigen, wird er als <b style="color:var(--spec)">⭐ Spezialfeld</b> in Gold vorgeschlagen, sobald <b>einer</b> der Vorgänger fertig ist: Du kannst dort schon vorarbeiten, abschließen geht erst, wenn alle fertig sind.</p>`;
   h+=`<h3>Fortschritt · ${done}/${total}</h3>`;
   BR.forEach(b=>{
     const ch=chains[b.id], dn=ch.filter(x=>isDone(x.id)).length;
     h+=`<div class="brrow" data-br="${b.id}"><span class="nm">${b.ic} ${esc(b.name)}</span><span class="b"><i style="width:${dn/ch.length*100}%;background:${b.c}"></i></span><span class="ct">${dn}/${ch.length}</span></div>`;
   });
-  const op=openNodes();
+  const op=openNodes(), ea=earlyNodes();
+  if(ea.length) h+=`<h3>⭐ Spezialfelder – schon bearbeitbar (${ea.length})</h3>`+ea.map(n=>`<div class="need early" data-go="${n.id}"><span class="dot"></span><span><b>${n.id}</b> ${esc(n.t)}<br><span class="muted">wartet noch auf ${missingDeps(n).join(', ')}</span></span></div>`).join('');
   h+=`<h3>Jetzt dran (${op.length})</h3>`+(op.length?op.map(n=>`<div class="need" data-go="${n.id}"><span class="dot" style="background:${n.b?BRM[n.b].c:'#5ef0ff'}"></span><span><b>${n.id}</b> ${esc(n.t)}</span></div>`).join(''):'<p class="muted">Nichts offen.</p>');
   panel.innerHTML=h;
   panel.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>selectNode(b.dataset.go));
@@ -935,17 +968,19 @@ function renderOverview(){
 /* Aktionen */
 function complete(id){
   const n=BY[id]; if(!reqOk(n)||status(n)!=='open') return;
-  const before=new Set(openNodes().map(x=>x.id));
+  const before=new Set(openNodes().map(x=>x.id)), beforeE=new Set(earlyNodes().map(x=>x.id));
   const d=nd(id); d.done=true; d.doneAt=Date.now();
   persist();
   const fresh=openNodes().filter(x=>!before.has(x.id));
+  const freshE=earlyNodes().filter(x=>!beforeE.has(x.id));
   burst(n);
   renderAll();
   if(id==='Z'){ document.getElementById('win').classList.add('show'); return; }
-  if(fresh.length){
-    toast('✨ Freigeschaltet: '+fresh.map(x=>x.id+' '+x.t).join(' · '));
+  if(fresh.length||freshE.length){
+    toast((fresh.length?'✨ Freigeschaltet: '+fresh.map(x=>x.id+' '+x.t).join(' · '):'')+(fresh.length&&freshE.length?'  ':'')+(freshE.length?'⭐ Spezialfeld, schon bearbeitbar: '+freshE.map(x=>x.id+' '+x.t).join(' · '):''));
     /* nur nachziehen, wenn der Nutzer in der Zwischenzeit nicht woanders hingeklickt hat */
-    setTimeout(()=>{ if(sel===id || sel===null) selectNode(fresh[0].id); },900);
+    const goTo=(fresh[0]||freshE[0]).id;
+    setTimeout(()=>{ if(sel===id || sel===null) selectNode(goTo); },900);
   } else toast('✓ Geschafft – aber der nächste Schritt wartet noch auf andere Zweige.');
 }
 function reopen(id){
@@ -990,7 +1025,7 @@ function renderAll(){ renderTop(); renderMap(); renderPanel(); renderSave(); }
 /* Buttons */
 document.getElementById('save').onclick=()=>{ if(ONLINE){ if(confirm('Abmelden? Der gemeinsame Stand bleibt gespeichert; mit dem Zugangscode kommst du jederzeit wieder rein.')) logoutOnline(''); return; } if(saveState==='nofs') toast('Nutze ⬇ JSON und ⬇ MD zum Sichern.'); else { window._pendingDir = saveState==='perm'?window._pendingDir:null; connectDir(); } };
 document.getElementById('btnNext').onclick=()=>{
-  const op=openNodes(); if(!op.length){ toast('Keine freien Schritte – alles erledigt oder wartet.'); return; }
+  const op=suggestNodes(); if(!op.length){ toast('Keine freien Schritte – alles erledigt oder wartet.'); return; }
   /* der freie Schritt nach dem aktuell gewählten (bzw. Figuren-Standort) */
   const cur=op.findIndex(n=>n.id===(sel||S.pos));
   selectNode(op[(cur+1)%op.length].id);
